@@ -1,40 +1,52 @@
 package com.saadshafi.enterpriseai.graphrag.adapter.in.web;
 
-import com.saadshafi.enterpriseai.graphrag.domain.graph.CypherQuery;
-import com.saadshafi.enterpriseai.graphrag.domain.graph.GraphPort;
+import com.saadshafi.enterpriseai.graphrag.domain.model.GraphRequest;
+import com.saadshafi.enterpriseai.graphrag.domain.model.GraphResult;
+import com.saadshafi.enterpriseai.graphrag.domain.port.in.AnalyzeGraphUseCase;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.util.List;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.GetMapping;
+import java.util.Map;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+/** Driving adapter: REST API. DTOs are separate from domain types so the API can evolve safely. */
 @RestController
-@RequestMapping("/api/v1/graph")
+@RequestMapping("/api/v1/questions")
 public class GraphController {
 
-    private final GraphPort graph;
+    private final AnalyzeGraphUseCase useCase;
 
-    public GraphController(GraphPort graph) {
-        this.graph = graph;
+    public GraphController(AnalyzeGraphUseCase useCase) {
+        this.useCase = useCase;
     }
 
-    @GetMapping("/path")
-    public PathView path(@RequestParam String from, @RequestParam String to,
-            @RequestParam(defaultValue = "4") int maxHops) {
-        CypherQuery query = CypherQuery.shortestPath(from, to, maxHops); // validates input
-        List<GraphPort.Hop> hops = graph.shortestPath(from, to, maxHops).orElse(List.of());
-        return new PathView(from, to, hops.size(), hops, query.text());
+    @PostMapping("/analyze")
+    public AnalyzeResponse analyze(@Valid @RequestBody AnalyzeRequest body) {
+        GraphResult result = useCase.analyze(new GraphRequest(body.subjectId(), body.features()));
+        return AnalyzeResponse.from(result);
     }
 
-    @ExceptionHandler(IllegalArgumentException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public String invalid(IllegalArgumentException ex) {
-        return ex.getMessage();
+    public record AnalyzeRequest(
+            @NotBlank @Size(max = 128) @Pattern(regexp = "[A-Za-z0-9._-]+") String subjectId,
+            @NotNull @Size(max = GraphRequest.MAX_FEATURES) Map<String, Double> features) {
     }
 
-    public record PathView(String from, String to, int hops, List<GraphPort.Hop> path, String cypher) {
+    public record AnalyzeResponse(
+            String subjectId, double score, String riskLevel, List<String> reasons, String modelVersion) {
+
+        static AnalyzeResponse from(GraphResult result) {
+            return new AnalyzeResponse(
+                    result.subjectId(),
+                    result.score(),
+                    result.riskLevel().name(),
+                    result.reasons(),
+                    result.modelVersion());
+        }
     }
 }
